@@ -1,0 +1,8 @@
+{
+  "name": "E-com CRO Co-Pilot",
+  "description": "AI-powered E-commerce Conversion Rate Optimization (CRO) auditor tailored for the Polish and European markets.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
