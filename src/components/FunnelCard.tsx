@@ -16,9 +16,9 @@ interface FunnelLabels {
 const LABELS: Record<AuditLanguage, FunnelLabels> = {
   pl: {
     title: 'Lejek sprzedaży',
-    subtitle: 'Konwersja na każdym kroku vs. bazowe benchmarki e-commerce',
+    subtitle: 'Konwersja na każdym kroku vs. orientacyjne benchmarki B2C e-commerce (nie jest to absolutna norma dla każdej niszy)',
     overall: 'Konwersja całkowita',
-    benchmark: 'benchmark',
+    benchmark: 'orientacyjny benchmark B2C',
     bottleneck: 'Główne wąskie gardło',
     upside: 'Szacowany dodatkowy przychód po poprawie do benchmarku',
     upsidePurchases: 'dodatkowych zakupów',
@@ -31,9 +31,9 @@ const LABELS: Record<AuditLanguage, FunnelLabels> = {
   },
   uk: {
     title: 'Воронка продажів',
-    subtitle: 'Конверсія на кожному кроці порівняно з базовими бенчмарками e-commerce',
+    subtitle: 'Конверсія на кожному кроці порівняно з орієнтирами B2C e-commerce (не є абсолютною нормою для всіх ніш)',
     overall: 'Загальна конверсія',
-    benchmark: 'бенчмарк',
+    benchmark: 'орієнтир B2C e-commerce',
     bottleneck: 'Головне вузьке місце',
     upside: 'Орієнтовний додатковий дохід після покращення до бенчмарку',
     upsidePurchases: 'додаткових покупок',
@@ -46,9 +46,9 @@ const LABELS: Record<AuditLanguage, FunnelLabels> = {
   },
   en: {
     title: 'Sales funnel',
-    subtitle: 'Step conversion vs. baseline e-commerce benchmarks',
+    subtitle: 'Step conversion vs. B2C e-commerce reference benchmarks (not an absolute norm for every niche)',
     overall: 'Overall conversion',
-    benchmark: 'benchmark',
+    benchmark: 'B2C e-com. reference',
     bottleneck: 'Main bottleneck',
     upside: 'Estimated extra revenue if improved to benchmark',
     upsidePurchases: 'extra purchases',

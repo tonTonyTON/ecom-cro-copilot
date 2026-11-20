@@ -14,7 +14,10 @@ const STEP_CHAIN: ReadonlyArray<{ key: FunnelStepKey; from: keyof FunnelInput }>
   { key: 'purchases', from: 'checkoutStart' },
 ];
 
-/** Baseline step-to-step e-commerce benchmarks (≈1.6% overall CR). Rough industry medians, not guarantees. */
+/**
+ * Reference step-to-step benchmarks for B2C e-commerce (≈1.6% overall CR). Rough orientation values,
+ * NOT an absolute norm: B2B, high-ticket, subscription or niche stores can legitimately differ a lot.
+ */
 export const FUNNEL_BENCHMARKS: Readonly<Record<FunnelStepKey, number>> = {
   productViews: 0.6, // session → product page view
   addToCart: 0.1, // product view → add to cart
@@ -105,10 +108,13 @@ const pct = (fraction: number): string => `${(fraction * 100).toFixed(2)}%`;
 
 /** Plain-text funnel facts for the LLM system prompt (numbers only — no user free text). */
 export function describeFunnelForPrompt(analysis: FunnelAnalysis): string {
-  const lines: string[] = ['QUANTITATIVE FUNNEL DATA supplied by the store owner (trusted metrics, same period):'];
+  const lines: string[] = [
+    'QUANTITATIVE FUNNEL DATA supplied by the store owner (trusted metrics, same period).',
+    'NOTE: benchmarks below are reference values for B2C e-commerce, not an absolute norm for every niche; present them as such and account for the store\'s niche/price level.',
+  ];
   for (const s of analysis.steps) {
     lines.push(
-      `- ${STEP_LABELS_EN[s.key]}: ${pct(s.rate)} (${s.to} of ${s.from}); baseline benchmark ${pct(s.benchmark)}`,
+      `- ${STEP_LABELS_EN[s.key]}: ${pct(s.rate)} (${s.to} of ${s.from}); B2C e-commerce reference benchmark ${pct(s.benchmark)}`,
     );
   }
   if (analysis.overallConversionRate !== undefined) {
@@ -118,9 +124,9 @@ export function describeFunnelForPrompt(analysis: FunnelAnalysis): string {
   if (b) {
     const money = analysis.currency ?? '';
     lines.push(
-      `- MAIN BOTTLENECK: "${STEP_LABELS_EN[b.key]}" at ${pct(b.rate)} vs benchmark ${pct(b.benchmark)}.` +
+      `- MAIN BOTTLENECK: "${STEP_LABELS_EN[b.key]}" at ${pct(b.rate)} vs B2C e-commerce reference benchmark ${pct(b.benchmark)}.` +
         (b.potentialAdditionalRevenue !== undefined
-          ? ` Estimated upside if fixed to benchmark: ~${b.potentialAdditionalRevenue} ${money} extra revenue per period.`
+          ? ` Estimated upside if fixed to the reference benchmark: ~${b.potentialAdditionalRevenue} ${money} extra revenue per period.`
           : ''),
     );
     lines.push(
@@ -128,7 +134,7 @@ export function describeFunnelForPrompt(analysis: FunnelAnalysis): string {
     );
   } else {
     lines.push(
-      '- No step falls below its benchmark; prioritize the weakest pillar and AOV upside, and mention the funnel is healthy.',
+      '- No step falls below its B2C reference benchmark; prioritize the weakest pillar and AOV upside, and mention the funnel is healthy.',
     );
   }
   return lines.join('\n');

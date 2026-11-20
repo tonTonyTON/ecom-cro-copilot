@@ -119,6 +119,8 @@ npm run dev               # http://localhost:3000
 | `AUDIT_ACCESS_TOKEN` | unset | If set, `/api/audit` requires `Authorization: Bearer <token>` |
 | `TRUST_PROXY` | 0 | Reverse-proxy hops to trust for client IP |
 
+> **Note on `TRUST_PROXY=0`:** when deploying behind a reverse proxy (Nginx, Cloud Run, Render, …) set `TRUST_PROXY=1`. Otherwise every request appears to come from the proxy's IP and per-IP rate limiting will not work correctly.
+
 > Never commit `.env`. It is git-ignored; only `.env.example` is tracked.
 
 ## Tests

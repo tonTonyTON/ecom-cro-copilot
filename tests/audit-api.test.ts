@@ -211,6 +211,18 @@ describe('POST /api/audit', () => {
     expect(res.status).toBe(502);
   });
 
+  it('returns 429 when the model quota is exhausted', async () => {
+    runAuditModelMock.mockRejectedValue(new Error('RESOURCE_EXHAUSTED: quota exceeded'));
+    const res = await request(app).post('/api/audit').send(screenshotBody);
+    expect(res.status).toBe(429);
+  });
+
+  it('returns 503 when the model is unavailable', async () => {
+    runAuditModelMock.mockRejectedValue(new Error('UNAVAILABLE: high demand'));
+    const res = await request(app).post('/api/audit').send(screenshotBody);
+    expect(res.status).toBe(503);
+  });
+
   it('includes funnelAnalysis and passes the bottleneck to the system prompt', async () => {
     runAuditModelMock.mockResolvedValue(modelRun(modelPayload()));
 
