@@ -41,6 +41,13 @@ export const GEMINI_FALLBACK_MODELS: readonly string[] = listFromEnv('GEMINI_FAL
 export const GEMINI_503_RETRIES = 2;
 export const GEMINI_RETRY_DELAY_MS = Number(process.env.GEMINI_RETRY_DELAY_MS) || 1750;
 
+/** Hard limit for ONE Gemini call; on expiry the call is aborted and the cascade moves to the next model. */
+export const GEMINI_TIMEOUT_MS = intFromEnv('GEMINI_TIMEOUT_MS', 30_000);
+/** Hard limit for the whole model cascade (all models, retries, parse-retry); expiry → HTTP 504. */
+export const GEMINI_TOTAL_TIMEOUT_MS = intFromEnv('GEMINI_TOTAL_TIMEOUT_MS', 60_000);
+/** Max time an audit may wait in the semaphore queue before being rejected with 503. */
+export const QUEUE_WAIT_TIMEOUT_MS = intFromEnv('QUEUE_WAIT_TIMEOUT_MS', 15_000);
+
 // --- Scraping ---
 export const FETCH_TIMEOUT_MS = 4000;
 export const MAX_METADATA_CHARS = 5000;

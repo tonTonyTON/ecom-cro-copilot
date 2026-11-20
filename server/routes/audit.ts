@@ -1,7 +1,8 @@
 ﻿import { Router } from 'express';
 import type { Request, Response } from 'express';
 import type { Part } from '@google/genai';
-import { LANGUAGE_LABELS } from '../config.ts';
+import { GEMINI_TOTAL_TIMEOUT_MS, LANGUAGE_LABELS, QUEUE_WAIT_TIMEOUT_MS } from '../config.ts';
+import { GeminiTimeoutError, RequestCancelledError, TotalTimeoutError } from '../services/errors.ts';
 import { geminiSemaphore, ServerBusyError } from '../security/protection.ts';
 import { assertPublicUrl, UrlBlockedError } from '../security/ssrf.ts';
 import { sanitizeAuditUrl, validateAuditRequest } from '../security/validation.ts';
@@ -28,6 +29,13 @@ function sendError(res: Response, err: unknown): void {
   if (err instanceof ModelOutputError) {
     res.status(502).json({
       error: 'The AI model returned an invalid response twice. Please click Retry Audit.',
+    });
+    return;
+  }
+
+  if (err instanceof TotalTimeoutError || err instanceof GeminiTimeoutError) {
+    res.status(504).json({
+      error: 'The AI model took too long to respond. Please click Retry Audit.',
     });
     return;
   }
@@ -68,6 +76,14 @@ function sendError(res: Response, err: unknown): void {
 }
 
 async function handleAudit(req: Request, res: Response): Promise<void> {
+  const controller = new AbortController();
+  const { signal } = controller;
+  let totalTimer: NodeJS.Timeout | undefined;
+  // Fires on normal completion too; only a close before the response finished means the client left.
+  res.on('close', () => {
+    if (totalTimer) clearTimeout(totalTimer);
+    if (!res.writableFinished) controller.abort(new RequestCancelledError());
+  });
   try {
     const validated = validateAuditRequest(req.body);
     if (!validated.ok) {
@@ -134,8 +150,17 @@ async function handleAudit(req: Request, res: Response): Promise<void> {
 
     const systemInstruction = buildSystemInstruction(platform, funnelAnalysis);
     const useGrounding = Boolean(sanitizedUrl);
+    signal.throwIfAborted();
+    // The total deadline covers the whole cascade (queue wait, all models, retries, parse-retry).
+    totalTimer = setTimeout(
+      () => controller.abort(new TotalTimeoutError(GEMINI_TOTAL_TIMEOUT_MS)),
+      GEMINI_TOTAL_TIMEOUT_MS,
+    );
     const callModel = (callParts: Part[]): Promise<AuditModelRun> =>
-      geminiSemaphore.run(() => runAuditModel({ parts: callParts, systemInstruction, useGrounding }));
+      geminiSemaphore.run(
+        () => runAuditModel({ parts: callParts, systemInstruction, useGrounding, signal }),
+        { signal, queueTimeoutMs: QUEUE_WAIT_TIMEOUT_MS },
+      );
 
     let run = await callModel(parts);
     let output: AuditModelLenientOutput;
@@ -171,7 +196,13 @@ async function handleAudit(req: Request, res: Response): Promise<void> {
     });
     res.json({ report });
   } catch (err: unknown) {
+    if (err instanceof RequestCancelledError) {
+      console.warn('Audit cancelled: client disconnected.');
+      return;
+    }
     sendError(res, err);
+  } finally {
+    if (totalTimer) clearTimeout(totalTimer);
   }
 }
 

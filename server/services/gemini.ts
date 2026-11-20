@@ -1,6 +1,13 @@
 ﻿import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import type { GenerateContentResponse, Part } from '@google/genai';
-import { GEMINI_503_RETRIES, GEMINI_FALLBACK_MODELS, GEMINI_MODEL, GEMINI_RETRY_DELAY_MS } from '../config.ts';
+import {
+  GEMINI_503_RETRIES,
+  GEMINI_FALLBACK_MODELS,
+  GEMINI_MODEL,
+  GEMINI_RETRY_DELAY_MS,
+  GEMINI_TIMEOUT_MS,
+} from '../config.ts';
+import { GeminiTimeoutError, raceAbort } from './errors.ts';
 import type { AuditWarning } from './warnings.ts';
 
 export const AUDIT_RESPONSE_SCHEMA = {
@@ -195,14 +202,18 @@ function isOverloadedError(err: unknown): boolean {
   return /UNAVAILABLE/.test(msg);
 }
 
-/** Retries only on 503 (high demand), pausing GEMINI_RETRY_DELAY_MS between attempts. */
-async function generateWithRetry<T>(fn: () => Promise<T>, maxRetries = GEMINI_503_RETRIES): Promise<T> {
+/** Retries only on 503 (high demand), pausing GEMINI_RETRY_DELAY_MS between attempts. Abortable via `signal`. */
+async function generateWithRetry<T>(
+  fn: () => Promise<T>,
+  signal?: AbortSignal,
+  maxRetries = GEMINI_503_RETRIES,
+): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await fn();
     } catch (err: unknown) {
       if (!isOverloadedError(err) || attempt >= maxRetries) throw err;
-      await new Promise((resolve) => setTimeout(resolve, GEMINI_RETRY_DELAY_MS));
+      await raceAbort(new Promise((resolve) => setTimeout(resolve, GEMINI_RETRY_DELAY_MS)), signal);
     }
   }
 }
@@ -227,6 +238,8 @@ export async function runAuditModel(params: {
   parts: Part[];
   systemInstruction: string;
   useGrounding: boolean;
+  /** Aborts the whole cascade (client disconnect or total timeout). Its `reason` is rethrown. */
+  signal?: AbortSignal;
 }): Promise<AuditModelRun> {
   const models = getModelChain();
   let usedModel = models[0];
@@ -246,18 +259,43 @@ export function getModelChain(): string[] {
 
 function isFallbackStatus(err: unknown): boolean {
   const status = getErrorStatus(err);
+  if (err instanceof GeminiTimeoutError) return true;
   if (status === 503 || status === 429 || status === 404) return true;
   const msg = err instanceof Error ? err.message : '';
   return /RESOURCE_EXHAUSTED|UNAVAILABLE|NOT_FOUND/.test(msg);
 }
 
 async function runAuditModelWithChain(
-  params: { parts: Part[]; systemInstruction: string; useGrounding: boolean },
+  params: { parts: Part[]; systemInstruction: string; useGrounding: boolean; signal?: AbortSignal },
   models: readonly string[],
   onModelUsed: (model: string) => void,
 ): Promise<AuditModelRun> {
-  const { parts, systemInstruction, useGrounding } = params;
+  const { parts, systemInstruction, useGrounding, signal } = params;
   const ai = getGeminiClient();
+
+  /** One call with its own GEMINI_TIMEOUT_MS deadline, also cancelled by the cascade-wide `signal`. */
+  const callOnce = async (
+    request: Omit<Parameters<typeof ai.models.generateContent>[0], 'model'>,
+    model: string,
+  ): Promise<GenerateContentResponse> => {
+    signal?.throwIfAborted();
+    const attemptTimeout = AbortSignal.timeout(GEMINI_TIMEOUT_MS);
+    const attemptSignal = signal ? AbortSignal.any([signal, attemptTimeout]) : attemptTimeout;
+    try {
+      return await raceAbort(
+        ai.models.generateContent({
+          ...request,
+          model,
+          config: { ...request.config, abortSignal: attemptSignal },
+        }),
+        attemptSignal,
+      );
+    } catch (err: unknown) {
+      if (signal?.aborted) throw signal.reason ?? err;
+      if (attemptTimeout.aborted) throw new GeminiTimeoutError(model, GEMINI_TIMEOUT_MS);
+      throw err;
+    }
+  };
 
   /** Calls models in order; moves to the next one on 503/429/404, rethrowing the last error if all fail. */
   const generate = async (
@@ -269,7 +307,7 @@ async function runAuditModelWithChain(
       const isLast = i === models.length - 1;
       try {
         // Every model gets a short series of 503 retries before failing over to the next one.
-        const response = await generateWithRetry(() => ai.models.generateContent({ ...request, model }));
+        const response = await generateWithRetry(() => callOnce(request, model), signal);
         onModelUsed(model);
         return response;
       } catch (err: unknown) {

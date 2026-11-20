@@ -7,6 +7,7 @@ import {
   RATE_LIMIT_MAX,
   RATE_LIMIT_WINDOW_MS,
 } from '../config.ts';
+import { raceAbort } from '../services/errors.ts';
 
 export const auditRateLimiter: RequestHandler = rateLimit({
   windowMs: RATE_LIMIT_WINDOW_MS,
@@ -47,6 +48,11 @@ export class ServerBusyError extends Error {
   }
 }
 
+export interface RunOptions {
+  signal?: AbortSignal;
+  queueTimeoutMs?: number;
+}
+
 /** Limits concurrent async sections; excess callers queue (bounded) instead of hitting the upstream API. */
 export class Semaphore {
   private active = 0;
@@ -57,16 +63,31 @@ export class Semaphore {
     private readonly maxQueue: number,
   ) {}
 
-  async run<T>(task: () => Promise<T>): Promise<T> {
-    await this.acquire();
-    try {
-      return await task();
-    } finally {
+  /**
+   * Runs `task` in a slot. When `signal` aborts the caller is rejected with `signal.reason` and the slot
+   * is freed immediately (even if `task` never settles). Queue waits longer than `queueTimeoutMs` → ServerBusyError.
+   */
+  async run<T>(task: () => Promise<T>, opts: RunOptions = {}): Promise<T> {
+    const { signal } = opts;
+    await this.acquire(opts);
+    let released = false;
+    const release = (): void => {
+      if (released) return;
+      released = true;
       this.release();
+    };
+    signal?.addEventListener('abort', release, { once: true });
+    try {
+      if (signal?.aborted) throw signal.reason;
+      return await raceAbort(task(), signal);
+    } finally {
+      signal?.removeEventListener('abort', release);
+      release();
     }
   }
 
-  private acquire(): Promise<void> {
+  private acquire({ signal, queueTimeoutMs }: RunOptions): Promise<void> {
+    if (signal?.aborted) return Promise.reject(signal.reason);
     if (this.active < this.maxConcurrent) {
       this.active++;
       return Promise.resolve();
@@ -74,9 +95,35 @@ export class Semaphore {
     if (this.waiters.length >= this.maxQueue) {
       return Promise.reject(new ServerBusyError());
     }
-    return new Promise<void>((resolve) => {
+    return new Promise<void>((resolve, reject) => {
+      let timer: NodeJS.Timeout | undefined;
+      const cleanup = (): void => {
+        if (timer) clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+      };
       // Slot ownership is handed over directly by release(), so `active` is not touched here.
-      this.waiters.push(resolve);
+      const waiter = (): void => {
+        cleanup();
+        resolve();
+      };
+      const leaveQueue = (): void => {
+        const i = this.waiters.indexOf(waiter);
+        if (i >= 0) this.waiters.splice(i, 1);
+      };
+      const onAbort = (): void => {
+        leaveQueue();
+        cleanup();
+        reject(signal?.reason);
+      };
+      this.waiters.push(waiter);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      if (queueTimeoutMs !== undefined) {
+        timer = setTimeout(() => {
+          leaveQueue();
+          cleanup();
+          reject(new ServerBusyError());
+        }, queueTimeoutMs);
+      }
     });
   }
 
